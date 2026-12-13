@@ -1,0 +1,131 @@
+name: Prepare release
+run-name: Draft Flint Lab ${{ inputs.version || github.ref_name }}
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version in Cargo.toml with a v prefix
+        required: true
+        type: string
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.validate.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: validate
+        name: Check release version and notes
+        env:
+          TAG: ${{ inputs.version || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
+          expected=$(python3 -c 'import tomllib; print("v"+tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+          test "$TAG" = "$expected"
+          test -s "releases/$TAG.md"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "A release or draft already exists for $TAG" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  package:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - run: rustup default stable
+      - run: cargo fmt --check
+      - run: cargo test --locked --release
+      - run: cargo build --locked --release
+      - name: Assemble native archive
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        shell: bash
+        run: python tools/package.py "$TAG"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.os }}
+          path: dist/flint-lab-*
+          if-no-files-found: error
+          retention-days: 7
+
+  smoke:
+    needs: [version, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-ubuntu-24.04
+      - name: Extract the Linux package and build the guest
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          tar xzf "flint-lab-$TAG-linux-x86_64.tar.gz" --strip-components=1
+          docker build --platform linux/amd64 -f tools/Guest.Dockerfile --output type=local,dest=runtime .
+      - name: Boot the signed snapshot and check LuCI and touch input
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-arm gpgv
+          ./flint-lab --smoke-latest
+
+  draft:
+    needs: [version, package, smoke]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: Verify the four archives and prepare a draft
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist
+          files=("flint-lab-$TAG-linux-arm64.tar.gz" "flint-lab-$TAG-linux-x86_64.tar.gz"
+                 "flint-lab-$TAG-macos-arm64.tar.gz" "flint-lab-$TAG-windows-x86_64.zip")
+          for file in "${files[@]}"; do
+            case "$file" in
+              *.zip) unzip -tq "$file" ;;
+              *) tar tzf "$file" >/dev/null ;;
+            esac
+          done
+          sha256sum "${files[@]}" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --draft --title "Flint Lab $TAG" --notes-file "../releases/$TAG.md" \
+            SHA256SUMS "${files[@]}"

@@ -1,0 +1,14 @@
+**
+!assets/
+!assets/openwrt.gpg
+!tools/
+!tools/pack.sh
+!tools/build-guest.sh
+!guest/
+!guest/check
+!guest/display.c
+!guest/init
+!guest/lab
+!guest/network
+!guest/profile
+!guest/wireless

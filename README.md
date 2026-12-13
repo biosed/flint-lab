@@ -8,13 +8,21 @@ This independent community project supports panel-enabled OpenWrt images. GL.iNe
 
 ## Getting started
 
-This is a source distribution. [Build the app and guest](#build-from-source) once, then launch `flint-lab`. The app needs QEMU. You can run it without Chromium or a physical router.
+Choose a desktop archive from [Releases](https://github.com/biosed/flint-lab/releases) when available, or [build from source](#build-from-source). Archives contain the native executable, documentation and guest build scripts. Install QEMU, curl and gpgv separately. You can run Flint Lab without Chromium or a physical router.
+
+Check the archive against the release's `SHA256SUMS` with `sha256sum` on Linux, `shasum -a 256` on macOS or `Get-FileHash -Algorithm SHA256` on Windows. Extract it and open a terminal in the folder containing the executable. Build the guest once with Docker in Linux container mode, using a builder that supports linux/amd64.
+
+```sh
+docker build --platform linux/amd64 -f tools/Guest.Dockerfile --output type=local,dest=runtime .
+```
+
+This downloads the OpenWrt build tools and produces `runtime/arm.kernel` and `runtime/guest.cpio`. You can also use the [Linux guest build](#build-from-source) and copy these two files to the target machine. Run `./flint-lab` or `.\flint-lab.exe` from the extracted folder. Keep the runtime beside the executable. Desktop archives are unsigned.
 
 | Host | Status |
 | --- | --- |
 | Linux ARM64 | Desktop, LuCI, configuration import and touch tested with KVM and software emulation |
-| Linux x86-64 | Rust target checked locally, QEMU smoke test configured in CI |
-| Windows and macOS | Rust x86-64 targets checked locally, desktop sessions still need native testing |
+| Linux x86-64 | Rust build and unit test in CI, QEMU smoke test configured |
+| Windows and macOS | Windows x86-64 and Apple Silicon builds tested in CI, interactive sessions still need native testing |
 
 ## Try a configuration
 
@@ -96,4 +104,4 @@ The smoke test checks the LuCI response and a framebuffer change after a gesture
 
 Flint Lab’s original source and documentation are available under the [MIT License](LICENSE). Third-party software, keys and firmware retain their respective licenses.
 
-The included OpenWrt verification key comes from the [OpenWrt keyring](https://github.com/openwrt/keyring/blob/master/gpg/0x1D53D1877742E911.asc). Firmware downloads are checked against signed SHA-256 lists. Imported files are user supplied and are not authenticated. QEMU, [OpenWrt](https://github.com/openwrt/openwrt), [LuCI](https://github.com/openwrt/luci) and the [panel UI](https://github.com/blogic/glinet-panel-ui) are independent projects. The source archive excludes firmware, runtime binaries and personal configuration. Retain the matching source, build inputs and notices for any third-party components you distribute.
+The included OpenWrt verification key comes from the [OpenWrt keyring](https://github.com/openwrt/keyring/blob/master/gpg/0x1D53D1877742E911.asc). Firmware downloads are checked against signed SHA-256 lists. Imported files are user supplied and are not authenticated. QEMU, [OpenWrt](https://github.com/openwrt/openwrt), [LuCI](https://github.com/openwrt/luci) and the [panel UI](https://github.com/blogic/glinet-panel-ui) are independent projects. The [release guide](RELEASING.md) covers packaging and draft review. The source archive excludes firmware, runtime binaries and personal configuration. Retain the matching source, build inputs and notices for any third-party components you distribute.

@@ -1,0 +1,73 @@
+#!/bin/sh
+set -e
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+echo FLINT_LAB_INIT
+while [ ! -e /sys/class/block/vda/dev ]; do sleep 1; done
+disk=vda
+if grep -q 'flint_profile=1' /proc/cmdline; then
+    while [ ! -e /sys/class/block/vdb/dev ]; do sleep 1; done
+    config=vdb
+    mknod /dev/probe b $(tr ':' ' ' </sys/class/block/vda/dev)
+    if [ "$(head -c 4 /dev/probe)" != hsqs ]; then
+        disk=vdb
+        config=vda
+    fi
+    mknod /dev/profile b $(tr ':' ' ' </sys/class/block/$config/dev)
+fi
+mknod /dev/vda b $(tr ':' ' ' </sys/class/block/$disk/dev)
+mkdir /source /newroot
+mount -t squashfs -o ro /dev/vda /source
+mount -t tmpfs -o size=256m tmpfs /newroot
+cd /newroot
+cp -a /source/. .
+umount /source
+panel=usr/share/ucode/glinet-panel-ui/panel.uc
+if ! grep -q '^if (!lv\.display_drm(' "$panel" || ! grep -q 'lv.indev_evdev(touch_device);' "$panel"; then
+    echo FLINT_LAB_INCOMPATIBLE
+    exit 1
+fi
+if [ ! -f www/cgi-bin/luci ]; then
+    cp -a /lab/luci/. .
+    echo FLINT_LAB_LUCI
+fi
+for path in lib/modules etc/modules.d etc/modules-boot.d; do
+    rm -rf "$path"
+    cp -a "/$path" "$path"
+done
+mkdir -p dev
+[ -c dev/console ] || mknod dev/console c 5 1
+rm -f lib/preinit/01_glinet-panel-boot etc/rc.d/S99bootcount
+cp /lab/virtualpanel.so usr/lib/ucode/
+sed -i '/^if (!lv\.display_drm(/,/lv\.indev_evdev(touch_device);/c\
+if (!vp.start()) die("virtual display unavailable");' "$panel"
+for file in "$panel" $(grep -rlE 'lv\.(refresh|gesture_dir|touch_point|touch_drop)\(' usr/share/ucode/); do
+    grep -q 'from .virtualpanel.' "$file" && continue
+    sed -i -E -e "1i import * as vp from 'virtualpanel';" \
+        -e 's/lv\.(refresh|gesture_dir|touch_point|touch_drop)\(/vp.\1(/g' "$file"
+done
+if [ -b /dev/profile ]; then
+    mkdir /profile
+    tar -xf /dev/profile -C /profile
+    sed "s/interface 'lan'/interface 'labmgmt'/" /lab/network >etc/config/network
+    cat /profile/network >>etc/config/network
+    for name in wireless firewall; do
+        [ ! -f /profile/$name ] || cp /profile/$name etc/config/
+    done
+    if [ -f /profile/dhcp ]; then
+        printf "config dnsmasq\n option domainneeded '1'\n" >etc/config/dhcp
+        cat /profile/dhcp >>etc/config/dhcp
+    fi
+    cp /lab/profile etc/uci-defaults/zz-flint-lab
+    echo FLINT_LAB_PROFILE
+else
+    cp /lab/network /lab/wireless etc/config/
+    cp /lab/lab etc/uci-defaults/zz-flint-lab
+fi
+cp /lab/check etc/rc.local
+chmod +x etc/rc.local
+umount /proc
+umount /sys
+cd /
+exec /sbin/switch_root /newroot /sbin/init

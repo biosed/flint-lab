@@ -1,0 +1,23 @@
+#!/bin/sh
+uci batch <<'CONFIG'
+set system.@system[0].hostname='Flint-Lab'
+set uhttpd.main.redirect_https='0'
+set uhttpd.main.rfc1918_filter='0'
+delete uhttpd.main.listen_https
+set firewall.labmgmt=zone
+set firewall.labmgmt.name='labmgmt'
+add_list firewall.labmgmt.network='labmgmt'
+set firewall.labmgmt.input='ACCEPT'
+set firewall.labmgmt.output='ACCEPT'
+set firewall.labmgmt.forward='REJECT'
+set dhcp.labmgmt=dhcp
+set dhcp.labmgmt.interface='labmgmt'
+set dhcp.labmgmt.ignore='1'
+CONFIG
+if command -v wg >/dev/null; then
+    for name in $(uci show network | sed -n "s/^network\.\([A-Za-z0-9_]*\)\.proto='wireguard'$/\1/p"); do
+        uci set "network.$name.private_key=$(wg genkey)"
+    done
+fi
+uci commit
+exit 0

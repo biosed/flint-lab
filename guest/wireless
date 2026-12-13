@@ -1,0 +1,12 @@
+config wifi-device 'radio0'
+    option type 'mac80211'
+    option band '2g'
+    option channel '6'
+
+config wifi-iface 'home'
+    option device 'radio0'
+    option mode 'ap'
+    option network 'lan'
+    option ssid 'Flint Lab'
+    option encryption 'psk2+ccmp'
+    option key 'virtual-home-only'

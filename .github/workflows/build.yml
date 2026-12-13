@@ -1,0 +1,31 @@
+name: Build Flint Lab
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev qemu-system-arm gpgv \
+            build-essential gcc-aarch64-linux-gnu libc6-dev-arm64-cross gawk gettext libncurses-dev \
+            zlib1g-dev file rsync unzip wget python3 zstd cpio fakeroot
+      - run: rustup default stable
+      - run: cargo fmt --check
+      - run: cargo test --locked --release
+      - run: cargo build --locked --release
+      - name: Build guest and test a signed snapshot
+        if: runner.os == 'Linux'
+        run: |
+          bash tools/build-guest.sh
+          mkdir -p target/release/runtime
+          cp runtime/arm.kernel runtime/guest.cpio target/release/runtime/
+          target/release/flint-lab --smoke-latest

@@ -1,0 +1,10 @@
+#!/bin/sh
+for name in network firewall dhcp wireless; do
+    if ! uci -q show "$name" >/dev/null; then
+        echo FLINT_LAB_UCI_ERROR >/dev/console
+    fi
+done
+if fw4 check >/tmp/flint-fw4.log 2>&1; then
+    echo FLINT_LAB_FW_OK >/dev/console
+fi
+echo FLINT_LAB_BOOTED >/dev/console

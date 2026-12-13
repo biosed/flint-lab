@@ -1,0 +1,25 @@
+[package]
+name = "flint-lab"
+edition = "2024"
+version = "0.2.0"
+license = "MIT"
+repository = "https://github.com/biosed/flint-lab"
+readme = "README.md"
+description = "Explore Flint 4 OpenWrt firmware in a disposable ARM virtual machine"
+publish = false
+
+[dependencies]
+anyhow = "1"
+eframe = { version = "0.32.3", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+rfd = "0.15.4"
+sha2 = "0.10"
+tar = "0.4"
+flate2 = "1"
+shlex = "2"
+tempfile = "3"
+webbrowser = "1"
+directories = "6"
+
+[profile.release]
+opt-level = 2
+strip = true

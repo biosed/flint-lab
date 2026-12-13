@@ -14,17 +14,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MINT: Color32 = Color32::from_rgb(89, 224, 191);
-const INK: Color32 = Color32::from_rgb(14, 23, 35);
+pub(crate) const MINT: Color32 = Color32::from_rgb(89, 224, 191);
+pub(crate) const INK: Color32 = Color32::from_rgb(14, 23, 35);
 const PANEL: Color32 = Color32::from_rgb(23, 36, 51);
-const MUTED: Color32 = Color32::from_rgb(160, 181, 201);
-const WHITE: Color32 = Color32::from_rgb(236, 245, 249);
+pub(crate) const MUTED: Color32 = Color32::from_rgb(160, 181, 201);
+pub(crate) const WHITE: Color32 = Color32::from_rgb(236, 245, 249);
 enum Outcome {
     Saved(PathBuf),
     Running(Machine),
 }
 
 struct Lab {
+    desk: crate::desk::Desk,
     profile: Option<crate::config::Profile>,
     report: bool,
     images: Vec<PathBuf>,
@@ -51,10 +52,10 @@ impl Drop for Lab {
     }
 }
 
-fn label(t: &str) -> RichText {
+pub(crate) fn label(t: &str) -> RichText {
     RichText::new(t).size(14.).color(MUTED)
 }
-fn action(ui: &mut Ui, name: &str, active: bool) -> bool {
+pub(crate) fn action(ui: &mut Ui, name: &str, active: bool) -> bool {
     let mut button = Button::new(
         RichText::new(name)
             .color(if active { INK } else { WHITE })
@@ -96,12 +97,16 @@ impl Lab {
             }
             match result.map_err(|_| anyhow::anyhow!("Worker stopped unexpectedly"))?? {
                 Outcome::Saved(path) => self.reload(Some(path))?,
-                Outcome::Running(vm) => self.vm = Some(vm),
+                Outcome::Running(vm) => {
+                    self.desk = crate::desk::Desk::connected(vm.luci, self.profile.is_none());
+                    self.vm = Some(vm);
+                }
             }
         }
         Ok(())
     }
     fn stop(&mut self) {
+        self.desk = Default::default();
         self.vm = None;
         self.frame = 0;
         self.pointer = None;
@@ -129,7 +134,7 @@ impl Lab {
         ui.add_space(10.);
         ui.label(RichText::new("Firmware").size(18.).strong().color(WHITE));
         ui.add_space(6.);
-        ui.add_enabled_ui(self.job.is_none() && self.vm.is_none(), |ui| {
+        ui.add_enabled_ui(self.job.is_none(), |ui| {
             if self.images.is_empty() {
                 ui.label(label(
                     "Download a snapshot or import a panel-enabled sysupgrade image.",
@@ -139,6 +144,9 @@ impl Lab {
                 .max_height((ui.available_height() - 386.).max(60.))
                 .show(ui, |ui| {
                     for path in &self.images {
+                        if self.vm.is_some() && self.selected.as_ref() != Some(path) {
+                            continue;
+                        }
                         let name = path.file_stem().unwrap().to_string_lossy();
                         let (kind, id) = name.split_once('-').unwrap_or(("local", &name));
                         let title = if kind == "snapshot" {
@@ -175,6 +183,9 @@ impl Lab {
                     }
                 });
             ui.add_space(6.);
+            if self.vm.is_some() {
+                return;
+            }
             if action(ui, "Download latest", self.images.is_empty()) {
                 self.start(false, |_| {
                     Ok(Outcome::Saved(machine::store(
@@ -212,15 +223,37 @@ impl Lab {
         ui.separator();
         ui.add_space(8.);
         if let Some(vm) = &self.vm {
-            if action(ui, "Open LuCI", true)
-                && let Err(e) =
-                    webbrowser::open(&format!("http://127.0.0.1:{}/cgi-bin/luci/", vm.luci))
-            {
-                self.error = Some(e.to_string())
+            ui.label(
+                RichText::new("OpenWrt settings")
+                    .size(18.)
+                    .strong()
+                    .color(WHITE),
+            );
+            for (title, route) in [
+                ("Open LuCI", ""),
+                ("Interfaces", "admin/network/network"),
+                ("Firewall", "admin/network/firewall"),
+                ("DHCP and DNS", "admin/network/dhcp"),
+            ] {
+                if action(ui, title, route.is_empty())
+                    && let Err(e) = webbrowser::open(&format!(
+                        "http://127.0.0.1:{}/cgi-bin/luci/{route}",
+                        vm.luci
+                    ))
+                {
+                    self.error = Some(e.to_string());
+                }
             }
-            if action(ui, "Stop session", false) {
-                self.stop()
-            }
+            ui.label(label(
+                "Use root with a blank password. Save & Apply before exporting.",
+            ));
+            ui.add_space(12.);
+            ui.separator();
+            ui.add_enabled_ui(!self.desk.busy(), |ui| {
+                if action(ui, "Stop session", false) {
+                    self.stop();
+                }
+            });
         } else if self.booting {
             if action(ui, "Cancel boot", false) {
                 self.cancel.store(true, Ordering::Relaxed);
@@ -315,7 +348,7 @@ impl Lab {
                     )
                 });
                 if let Some(pos) = pos
-                    && ((start && response.rect.contains(pos))
+                    && ((start && response.hovered())
                         || (self.pointer.is_some()
                             && self.moved.elapsed() >= Duration::from_millis(32)))
                 {
@@ -391,6 +424,13 @@ impl eframe::App for Lab {
             .exact_width(272.)
             .frame(Frame::new().fill(PANEL).inner_margin(20))
             .show(ctx, |ui| self.sidebar(ui));
+        if self.vm.is_some() {
+            SidePanel::right("network")
+                .resizable(false)
+                .exact_width(350.)
+                .frame(Frame::new().fill(PANEL).inner_margin(18))
+                .show(ctx, |ui| self.desk.show(ui));
+        }
         TopBottomPanel::bottom("status")
             .frame(Frame::new().fill(INK).inner_margin(10))
             .show(ctx, |ui| {
@@ -420,12 +460,15 @@ impl eframe::App for Lab {
                     self.error = Some(e.to_string());
                 }
             });
+        if self.vm.is_some() {
+            self.desk.update(ctx);
+        }
         if let Some(profile) = &self.profile {
             Window::new("Import report").open(&mut self.report).default_width(430.).resizable(false).show(ctx,|ui|{
                 ui.label(profile.summary());
                 ui.separator();
                 ui.label("The lab reads network, wireless, dhcp and firewall. It keeps selected settings and replaces loopback. A separate interface provides access to LuCI.");
-                ui.label("Wi-Fi passwords are placeholders. VPN peers, routing policies, scripts and physical port assignments stay out of the VM.");
+                ui.label("Wi-Fi passwords are placeholders. Public peer settings are retained. Private keys, scripts and physical port assignments stay out of the VM.");
                 ui.add_space(6.);
                 ui.strong("Skipped sections in these four files");
                 ScrollArea::vertical().max_height(240.).show(ui,|ui|{
@@ -447,8 +490,8 @@ pub fn run(backup: Option<PathBuf>) -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_app_id("flint-lab")
-            .with_inner_size([960., 740.])
-            .with_min_inner_size([760., 650.])
+            .with_inner_size([1240., 760.])
+            .with_min_inner_size([1040., 680.])
             .with_icon(icon),
         ..Default::default()
     };
@@ -460,8 +503,10 @@ pub fn run(backup: Option<PathBuf>) -> Result<()> {
             cc.egui_ctx.style_mut(|s| {
                 s.spacing.item_spacing = vec2(10., 8.);
                 s.visuals.widgets.inactive.bg_fill = Color32::from_rgb(42, 59, 78);
+                s.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(42, 59, 78);
             });
             let mut lab = Lab {
+                desk: Default::default(),
                 profile: None,
                 report: false,
                 images: vec![],

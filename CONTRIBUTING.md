@@ -30,7 +30,10 @@ Use a trusted GL-BE14000 OpenWrt sysupgrade image. The first command downloads t
 ```sh
 target/release/flint-lab --smoke-latest
 target/release/flint-lab --smoke /path/to/firmware.bin /path/to/demo.tar.gz
+target/release/flint-lab --smoke-bench /path/to/firmware.bin
 ```
+
+The third command creates a synthetic LAN and Wi-Fi entry, pairs it to WireGuard, checks the guest route and local handshake, then exports and reloads a profile in a new guest. Verify that only intended settings appear in the export and that reserved interfaces stay hidden.
 
 Check the LuCI response, firewall result and display change. For UI changes, start a session, tap and swipe the display, open LuCI and edit a demo setting. Stop and start again to check that changes were discarded. For importer changes, compare the report with the guest's UCI entries. A successful boot alone cannot establish that the settings were translated correctly.
 

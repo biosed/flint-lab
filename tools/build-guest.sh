@@ -15,6 +15,6 @@ gpgv --keyring "$project/assets/openwrt.gpg" sha256sums.asc sha256sums
 awk -v file="*$builder.tar.zst" '$2 == file' sha256sums | sha256sum --check -
 tar --zstd -xf "$builder.tar.zst"
 make -C "$builder" image PROFILE=generic \
-    PACKAGES='luci kmod-fs-squashfs kmod-wireguard wireguard-tools kmod-veth' \
+    PACKAGES='luci luci-proto-wireguard kmod-fs-squashfs kmod-wireguard wireguard-tools kmod-veth' \
     CONFIG_TARGET_ROOTFS_EXT4FS= CONFIG_TARGET_ROOTFS_SQUASHFS=
 bash "$project/tools/pack.sh" "$tmp/$builder"

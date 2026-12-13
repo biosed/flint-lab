@@ -6,6 +6,7 @@ Flint Lab runs an OpenWrt userspace and touchscreen in a disposable ARM64 VM. Ke
 
 - `src/main.rs` handles startup, CLI smoke tests and gestures.
 - `src/ui.rs` owns the native egui window, background jobs and session lifetime.
+- `src/desk.rs` draws network forms and the export preview. `src/bench.rs` talks to the guest on loopback. `guest/flint.uc` and `guest/pair` provide local checks.
 - `src/machine.rs` verifies downloads, reads the firmware archive, runs QEMU and transports frames and touch input.
 - `src/config.rs` translates a small subset of UCI backup settings into a new archive.
 - `guest/init` prepares a RAM filesystem inside the VM. `guest/lab` and `guest/profile` configure demo and imported sessions. `guest/check` reports UCI and firewall status.

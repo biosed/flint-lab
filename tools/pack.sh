@@ -12,7 +12,7 @@ cp -a "$ib"/build_dir/target-*/root-armsr "$tmp/root"
 root="$tmp/root"
 mkdir -p "$root/lab/luci"
 install -m755 guest/init "$root/init"
-cp guest/{lab,network,wireless,profile,check} "$root/lab/"
+cp guest/{lab,network,wireless,profile,check,pair,flint.uc,flint.json} "$root/lab/"
 # Bind to the firmware's stripped LVGL module by its run-time name.
 cc=aarch64-linux-gnu-gcc
 if [[ $(uname -m) == aarch64 ]]; then cc=gcc; fi
@@ -28,4 +28,10 @@ for list in lib/apk/packages/{luci*,cgi-io,libluci*,libiwinfo*,rpcd*,ucode-mod-l
     done < "$list"
 done
 cp -a --parents etc/rc.d/{S50uhttpd,S80ucitrack} lab/luci/
+mkdir -p lab/wg
+for list in lib/apk/packages/{wireguard-tools,luci-proto-wireguard}.list; do
+    while read -r path; do
+        [[ -f .$path || -L .$path ]] && cp -a --parents ".$path" lab/wg/
+    done < "$list"
+done
 fakeroot -- sh -ec 'mknod dev/console c 5 1; find . -print0 | LC_ALL=C sort -z | cpio --null -o -H newc -R 0:0' > "$out/guest.cpio"

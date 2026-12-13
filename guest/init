@@ -32,6 +32,9 @@ if [ ! -f www/cgi-bin/luci ]; then
     cp -a /lab/luci/. .
     echo FLINT_LAB_LUCI
 fi
+if [ ! -f www/luci-static/resources/protocol/wireguard.js ] || [ ! -x usr/bin/wg ]; then
+    cp -a /lab/wg/. .
+fi
 for path in lib/modules etc/modules.d etc/modules-boot.d; do
     rm -rf "$path"
     cp -a "/$path" "$path"
@@ -62,9 +65,16 @@ if [ -b /dev/profile ]; then
     cp /lab/profile etc/uci-defaults/zz-flint-lab
     echo FLINT_LAB_PROFILE
 else
-    cp /lab/network /lab/wireless etc/config/
+    sed "s/interface 'lan'/interface 'labmgmt'/" /lab/network >etc/config/network
+    cp /lab/wireless etc/config/
+    cp /lab/profile etc/uci-defaults/zzz-flint-mgmt
     cp /lab/lab etc/uci-defaults/zz-flint-lab
 fi
+mkdir -p usr/libexec usr/share/rpcd/ucode usr/share/rpcd/acl.d
+cp /lab/pair usr/libexec/flint-pair
+chmod +x usr/libexec/flint-pair
+cp /lab/flint.uc usr/share/rpcd/ucode/flint
+cp /lab/flint.json usr/share/rpcd/acl.d/flint.json
 cp /lab/check etc/rc.local
 chmod +x etc/rc.local
 umount /proc

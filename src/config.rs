@@ -1,7 +1,14 @@
 //! Only translate known declarative UCI sections. Never restore an archive.
 use anyhow::{Context, Result, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::read::GzDecoder;
-use std::{collections::BTreeMap, fs::File, io::Read, path::Path};
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::{Read, Write},
+    path::Path,
+};
 
 const MAX: u64 = 1024 * 1024;
 #[derive(Clone, Default)]
@@ -12,6 +19,7 @@ pub struct Profile {
     pub pools: usize,
     pub rules: usize,
     pub vpn: usize,
+    pub peers: usize,
     skipped: usize,
     reasons: BTreeMap<String, usize>,
 }
@@ -55,6 +63,9 @@ impl Profile {
     }
 
     fn translate(&mut self, name: &str, text: &str) -> Result<()> {
+        self.filter(name, text, false)
+    }
+    fn filter(&mut self, name: &str, text: &str, export: bool) -> Result<()> {
         let mut data = String::new();
         let mut kind = String::new();
         let mut synthetic_key = false;
@@ -66,7 +77,10 @@ impl Profile {
                 kind = parts[1].clone();
                 let id = parts.get(2).map(String::as_str).unwrap_or("");
                 synthetic_key = false;
-                if !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                if !kind
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+                    || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
                     || matches!(id, "loopback" | "labmgmt")
                 {
                     kind.clear();
@@ -74,7 +88,10 @@ impl Profile {
                 }
                 match (name, kind.as_str()) {
                     ("network", "interface") => self.interfaces += 1,
-                    ("network", "device")
+                    ("network", peer) if peer.starts_with("wireguard_") && peer.len() > 10 => {
+                        self.peers += 1
+                    }
+                    ("network", "route" | "route6" | "rule" | "rule6" | "device")
                     | ("wireless", "wifi-device")
                     | ("firewall", "zone" | "defaults" | "forwarding" | "redirect") => (),
                     ("wireless", "wifi-iface") => self.wifi += 1,
@@ -97,7 +114,7 @@ impl Profile {
                 if kind == "wifi-device" {
                     data.push_str(" option type 'mac80211'\n")
                 }
-                if kind == "device" {
+                if !export && kind == "device" {
                     data.push_str(" option bridge_empty '1'\n")
                 }
                 continue;
@@ -112,8 +129,17 @@ impl Profile {
             let field = parts[1].as_str();
             let mut value = parts[2].as_str();
             let fields = match kind.as_str() {
-                "interface" => "proto device ipaddr netmask disabled mtu metric ip6assign",
+                "interface" => {
+                    "proto device ipaddr netmask disabled mtu metric ip6assign ip6addr gateway dns addresses listen_port ip4table ip6table"
+                }
                 "device" => "type name igmp_snooping multicast_querier",
+                "route" | "route6" => "interface target gateway metric table disabled onlink",
+                "rule" | "rule6" if name == "network" => {
+                    "in out src dest priority lookup mark disabled"
+                }
+                peer if peer.starts_with("wireguard_") => {
+                    "description disabled public_key endpoint_host endpoint_port persistent_keepalive allowed_ips route_allowed_ips"
+                }
                 "wifi-device" => "band channel country disabled htmode",
                 "wifi-iface" => {
                     "device mode network ssid encryption disabled hidden isolate ieee80211w"
@@ -137,8 +163,12 @@ impl Profile {
                 self.vpn += 1;
                 value = "wireguard";
                 data.push_str(" option auto '0'\n");
+                if !export {
+                    data.push_str(" option nohostroute '1'\n");
+                }
             }
-            if field == "proto"
+            if !export
+                && field == "proto"
                 && kind == "interface"
                 && !matches!(value, "static" | "none" | "wireguard")
             {
@@ -150,7 +180,13 @@ impl Profile {
             if field == "name" && (value == "labmgmt" || value == "eth0") {
                 continue;
             }
-            if field == "encryption" && value != "none" && !synthetic_key {
+            if field == "public_key" && !valid_public_key(value) {
+                continue;
+            }
+            if value.split_whitespace().any(|v| v == "labmgmt") {
+                continue;
+            }
+            if !export && field == "encryption" && value != "none" && !synthetic_key {
                 data.push_str(" option key 'lab-only-placeholder'\n");
                 synthetic_key = true;
             }
@@ -169,27 +205,138 @@ impl Profile {
         Ok(())
     }
 
+    /// Serialize only known UCI fields from a committed guest snapshot.
+    pub fn from_guest(configs: &BTreeMap<String, Value>, demo: bool) -> Result<Self> {
+        let mut result = Self::default();
+        for (name, rows) in configs {
+            ensure!(
+                matches!(name.as_str(), "network" | "wireless" | "firewall" | "dhcp"),
+                "Unknown package"
+            );
+            let mut rows: Vec<_> = rows
+                .as_object()
+                .context("Missing UCI data")?
+                .iter()
+                .collect();
+            rows.sort_by_key(|(_, s)| s[".index"].as_u64());
+            let mut text = String::new();
+            for (id, row) in rows {
+                let kind = row[".type"].as_str().context("Missing UCI type")?;
+                if matches!(id.as_str(), "labmgmt" | "loopback")
+                    || (demo
+                        && (matches!(
+                            id.as_str(),
+                            "wg_demo"
+                                | "wg_test"
+                                | "iot"
+                                | "iot_bridge"
+                                | "iot_dns"
+                                | "iot_dhcp"
+                                | "iot2g"
+                                | "home"
+                        ) || matches!(kind, "wireguard_wg_demo" | "wireguard_wg_test")))
+                {
+                    continue;
+                }
+                let section = if row[".anonymous"] == true {
+                    ""
+                } else {
+                    id.as_str()
+                };
+                ensure!(
+                    kind.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+                        && section
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+                    "Invalid UCI name"
+                );
+                text.push_str(&format!("config {kind} {section}\n"));
+                for (key, value) in row.as_object().context("Invalid UCI section")? {
+                    if key.starts_with('.')
+                        || matches!(
+                            key.as_str(),
+                            "key" | "private_key" | "preshared_key" | "password"
+                        )
+                    {
+                        continue;
+                    }
+                    ensure!(
+                        key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+                        "Invalid option"
+                    );
+                    let (cmd, items) = match value.as_array() {
+                        Some(values) => ("list", values.as_slice()),
+                        None => ("option", std::slice::from_ref(value)),
+                    };
+                    for item in items {
+                        let value = item.as_str().context("Unsupported UCI value")?;
+                        ensure!(
+                            !value.chars().any(char::is_control),
+                            "Unsupported multiline option"
+                        );
+                        text.push_str(&format!(
+                            " {cmd} {key} '{}'\n",
+                            value.replace('\'', "'\\''")
+                        ));
+                    }
+                }
+            }
+            result.filter(name, &text, true)?;
+        }
+        ensure!(result.interfaces > 0, "No exportable interfaces");
+        Ok(result)
+    }
+    pub fn preview(&self) -> String {
+        self.files
+            .iter()
+            .map(|(name, data)| format!("# etc/config/{name}\n{data}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+    pub fn export(&self, path: &Path) -> Result<()> {
+        let dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        let gz = flate2::write::GzEncoder::new(tmp.as_file_mut(), flate2::Compression::default());
+        self.pack(gz, "etc/config/")?.finish()?;
+        tmp.as_file().sync_all()?;
+        tmp.persist_noclobber(path)
+            .context("Choose a new filename to avoid replacing an existing backup")?;
+        Ok(())
+    }
     pub fn write(&self, file: File) -> Result<()> {
-        let mut archive = tar::Builder::new(file);
+        self.pack(file, "")?;
+        Ok(())
+    }
+    fn pack<W: Write>(&self, target: W, prefix: &str) -> Result<W> {
+        let mut archive = tar::Builder::new(target);
         for (name, data) in &self.files {
             let mut header = tar::Header::new_ustar();
             header.set_mode(0o600);
             header.set_size(data.len() as u64);
             header.set_cksum();
-            archive.append_data(&mut header, name, data.as_bytes())?;
+            archive.append_data(&mut header, format!("{prefix}{name}"), data.as_bytes())?;
         }
-        archive.finish()?;
-        Ok(())
+        Ok(archive.into_inner()?)
     }
     pub fn reasons(&self) -> impl Iterator<Item = (&String, &usize)> {
         self.reasons.iter()
     }
     pub fn summary(&self) -> String {
         format!(
-            "{} interfaces  ·  {} Wi-Fi entries\n{} DHCP pools  ·  {} firewall rules\n{} VPNs offline  ·  {} skipped sections",
-            self.interfaces, self.wifi, self.pools, self.rules, self.vpn, self.skipped
+            "{} interfaces  ·  {} Wi-Fi entries\n{} DHCP pools  ·  {} firewall rules\n{} VPNs offline  ·  {} peers\n{} skipped sections",
+            self.interfaces, self.wifi, self.pools, self.rules, self.vpn, self.peers, self.skipped
         )
     }
+}
+
+pub fn valid_public_key(key: &str) -> bool {
+    STANDARD
+        .decode(key)
+        .is_ok_and(|bytes| bytes.len() == 32 && bytes.iter().any(|b| *b != 0))
 }
 
 #[cfg(test)]
@@ -206,5 +353,58 @@ mod tests {
         assert!(p.files.values().all(|text| !text.contains("secret")));
         assert!(p.files["wireless"].contains("Guest WiFi"));
         assert!(p.files["network"].contains("auto '0'"));
+    }
+
+    #[test]
+    fn guest_snapshot_keeps_public_settings_and_reloads_without_credentials() {
+        use serde_json::json;
+        let key = STANDARD.encode([5; 32]);
+        let configs = BTreeMap::from([
+            (
+                "network".to_owned(),
+                json!({
+                    "labmgmt":{".type":"interface","ipaddr":"10.0.2.15"},
+                    "wg_demo":{".type":"interface","proto":"wireguard"},
+                    "wg0":{".type":"interface","proto":"wireguard","private_key":"secret","addresses":["10.4.0.2/32"]},
+                    "p":{".type":"wireguard_wg0","public_key":key,"preshared_key":"secret","allowed_ips":["0.0.0.0/0","::/0"],"endpoint_host":"example.org"}
+                }),
+            ),
+            (
+                "wireless".to_owned(),
+                json!({"studio":{".type":"wifi-iface","ssid":"Sam's Studio","encryption":"psk2","key":"secret"}}),
+            ),
+            (
+                "firewall".to_owned(),
+                json!({"test":{".type":"include","path":"/secret"}}),
+            ),
+        ]);
+        let filtered = Profile::from_guest(&configs, true).unwrap();
+        let text = filtered.preview();
+        for field in [
+            "secret",
+            "wg_demo",
+            "labmgmt",
+            "10.0.2.15",
+            "placeholder",
+            "private_key",
+            "preshared_key",
+        ] {
+            assert!(!text.contains(field));
+        }
+        assert!(text.contains(&key) && text.contains("::/0"));
+        assert!(
+            Profile::from_guest(&configs, false)
+                .unwrap()
+                .preview()
+                .contains("wg_demo")
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.tar.gz");
+        filtered.export(&path).unwrap();
+        assert!(filtered.export(&path).is_err());
+        let reload = Profile::load(&path).unwrap();
+        assert_eq!((reload.wifi, reload.peers, reload.vpn), (1, 1, 1));
+        assert!(reload.files["wireless"].contains("Sam'\\''s Studio"));
+        assert!(reload.files["network"].contains("example.org"));
     }
 }

@@ -1,0 +1,30 @@
+#!/bin/sh
+# Probe two ephemeral interfaces over loopback. No real peer or default route.
+set -eu
+umask 077
+dir=$(mktemp -d)
+cleanup() {
+    [ ! -e "$dir/left" ] || ip link del fltest0
+    [ ! -e "$dir/right" ] || ip link del fltest1
+    rm -f "$dir/left" "$dir/right"
+    rmdir "$dir"
+}
+trap cleanup EXIT
+ip link add fltest0 type wireguard
+wg genkey > "$dir/left"
+ip link add fltest1 type wireguard
+wg genkey > "$dir/right"
+wg set fltest0 private-key "$dir/left" listen-port 41901
+wg set fltest1 private-key "$dir/right" listen-port 41902
+ip link set fltest0 up
+ip link set fltest1 up
+wg set fltest1 peer "$(wg pubkey < "$dir/left")" endpoint 127.0.0.1:41901
+wg set fltest0 peer "$(wg pubkey < "$dir/right")" endpoint 127.0.0.1:41902 persistent-keepalive 1
+for i in 1 2 3 4 5; do
+    sleep 1
+    if [ "$(wg show fltest0 latest-handshakes | cut -f2)" -gt 0 ] &&
+       [ "$(wg show fltest1 latest-handshakes | cut -f2)" -gt 0 ]; then
+        exit 0
+    fi
+done
+exit 1

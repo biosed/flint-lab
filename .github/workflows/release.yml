@@ -94,6 +94,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y qemu-system-arm gpgv
           ./flint-lab --smoke-latest
+      - name: Test LAN, WireGuard routing, firewall and configuration reload
+        run: ./flint-lab --smoke-bench "$HOME"/.local/share/flintlab/firmware/snapshot-*.bin
 
   draft:
     needs: [version, package, smoke]

@@ -62,9 +62,9 @@ def main():
         root.mkdir()
         shutil.copy2(binary, root / executable)
         files = [
-            "LICENSE", "README.md", "AGENTS.md", "CONTRIBUTING.md", "RELEASING.md", "assets/openwrt.gpg", "assets/flint-lab.png",
+            "LICENSE", "README.md", "AGENTS.md", "CONTRIBUTING.md", "RELEASING.md", "assets/openwrt.gpg", "assets/flint-lab.png", "assets/flint-lab-desktop.png",
             "guest/check", "guest/display.c", "guest/init", "guest/lab",
-            "guest/network", "guest/profile", "guest/wireless",
+            "guest/pair", "guest/flint.uc", "guest/flint.json", "guest/network", "guest/profile", "guest/wireless",
             "tools/build-guest.sh", "tools/pack.sh", "tools/Guest.Dockerfile",
             "tools/Guest.Dockerfile.dockerignore",
         ]

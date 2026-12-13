@@ -1,4 +1,6 @@
+mod bench;
 mod config;
+mod desk;
 mod machine;
 mod ui;
 use anyhow::{Result, ensure};
@@ -74,9 +76,39 @@ fn smoke(file: PathBuf, backup: Option<std::ffi::OsString>) -> Result<()> {
     }
     anyhow::bail!("No substantial panel change after swipe")
 }
+fn bench_test(file: PathBuf) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("sample.tar.gz");
+    let cancel = AtomicBool::new(false);
+    let vm = Machine::boot(&file, None, &cancel)?;
+    let profile = bench::smoke(vm.luci)?;
+    profile.export(&path)?;
+    drop(vm);
+    let saved = config::Profile::load(&path)?;
+    let vm = Machine::boot(&file, Some(&saved), &cancel)?;
+    let state = bench::run(vm.luci, bench::Action::Preview, false)?;
+    let text = state.preview.unwrap().preview();
+    ensure!(
+        vm.fw_ok
+            && state.peers == 1
+            && text.contains("Studio Test")
+            && text.contains("option lookup '2000'")
+            && text.contains("config forwarding wg_studio_out")
+            && text.contains("192.0.2.5")
+            && text.contains("10.9.0.0/24")
+            && state.rows.iter().any(|r| r.name == "studio" && r.up),
+        "Export did not survive reboot"
+    );
+    println!("Reloaded exported archive into a fresh guest");
+    Ok(())
+}
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     match args.next().and_then(|a| a.into_string().ok()).as_deref() {
+        Some("--smoke-bench") => bench_test(match args.next() {
+            Some(path) => machine::import(&PathBuf::from(path))?,
+            None => machine::store(&machine::download()?, "snapshot")?,
+        }),
         Some("--smoke") => smoke(
             machine::import(&PathBuf::from(
                 args.next().ok_or_else(|| anyhow::anyhow!("Missing .bin"))?,

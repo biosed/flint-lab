@@ -1,0 +1,6 @@
+{
+    "flint-checks": {
+        "description": "Check the disposable guest firewall and WireGuard loopback",
+        "write": { "ubus": { "flint.lab": ["check"] } }
+    }
+}

@@ -54,7 +54,7 @@ static size_t sent = sizeof(pending);
 
 static void flush(void *screen, const Area *a, uint8_t *data) {
     if (a->left >= 0 && a->right < WIDTH && a->top >= 0 && a->bottom < HEIGHT &&
-        a->right >= a->left) {
+        a->right >= a->left && a->bottom >= a->top) {
         size_t bytes = (a->right - a->left + 1) * sizeof(uint16_t);
         for (int y = a->top; y <= a->bottom; y++, data += bytes)
             memcpy(&pixels[y][a->left], data, bytes);

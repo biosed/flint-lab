@@ -1,4 +1,5 @@
 #!/bin/sh
+echo FLINT_LAB_SERVICES >/dev/console
 for name in network firewall dhcp wireless; do
     if ! uci -q show "$name" >/dev/null; then
         echo FLINT_LAB_UCI_ERROR >/dev/console

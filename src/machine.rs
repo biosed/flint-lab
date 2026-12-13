@@ -276,6 +276,8 @@ impl Machine {
                 &net,
                 "-device",
                 "virtio-net-device,netdev=lab",
+                "-device",
+                "virtio-rng-device",
                 "-append",
                 &kernel_args,
             ])
@@ -283,7 +285,9 @@ impl Machine {
             .stderr(Stdio::from(File::create(dir.path().join("qemu.log"))?))
             .spawn()
             .context("Cannot start qemu-system-aarch64. Install QEMU and check PATH")?;
-        let deadline = Instant::now() + Duration::from_secs(if accel == "kvm" { 40 } else { 210 });
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(if accel == "kvm" { 45 } else { 420 });
+        let mut last_stage = "";
         let connected = (|| -> Result<_> {
             loop {
                 ensure!(
@@ -296,12 +300,29 @@ impl Machine {
                         fs::read_to_string(dir.path().join("qemu.log"))?
                     );
                 }
+                thread::sleep(Duration::from_millis(300));
+                let log = fs::read(dir.path().join("boot.log")).unwrap_or_default();
+                let log = String::from_utf8_lossy(&log);
+                // Only report known phases. Raw serial logs can contain user data.
+                let stage = if log.contains("FLINT_LAB_BOOTED") {
+                    "waiting for the first display frame"
+                } else if log.contains("FLINT_LAB_SERVICES") {
+                    "checking OpenWrt services"
+                } else if log.contains("FLINT_LAB_ROOT") {
+                    "starting OpenWrt"
+                } else if log.contains("FLINT_LAB_INIT") {
+                    "preparing the firmware filesystem"
+                } else {
+                    "starting the ARM kernel"
+                };
+                if stage != last_stage {
+                    eprintln!("QEMU ({accel}, {}s) {stage}", start.elapsed().as_secs());
+                    last_stage = stage;
+                }
                 ensure!(
                     Instant::now() < deadline,
-                    "Panel did not start. This image may need a different panel or kernel version."
+                    "QEMU timed out while {stage}. Check the guest runtime and QEMU version."
                 );
-                thread::sleep(Duration::from_millis(300));
-                let log = fs::read_to_string(dir.path().join("boot.log")).unwrap_or_default();
                 ensure!(
                     !log.contains("FLINT_LAB_INCOMPATIBLE"),
                     "Incompatible or missing glinet-panel-ui"

@@ -70,4 +70,5 @@ chmod +x etc/rc.local
 umount /proc
 umount /sys
 cd /
+echo FLINT_LAB_ROOT
 exec /sbin/switch_root /newroot /sbin/init

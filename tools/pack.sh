@@ -16,7 +16,8 @@ cp guest/{lab,network,wireless,profile,check} "$root/lab/"
 # Bind to the firmware's stripped LVGL module by its run-time name.
 cc=aarch64-linux-gnu-gcc
 if [[ $(uname -m) == aarch64 ]]; then cc=gcc; fi
-flags=(-shared -nostdlib -O2 -fPIC -fno-stack-protector)
+# The host headers may emit glibc-only __*_chk calls. The guest uses musl.
+flags=(-shared -nostdlib -O2 -fPIC -fno-stack-protector -U_FORTIFY_SOURCE)
 "$cc" "${flags[@]}" -x c /dev/null -Wl,-soname,/usr/lib/ucode/lv.so -o "$tmp/lv.so"
 "$cc" "${flags[@]}" -Wall guest/display.c -Wl,--no-as-needed "$tmp/lv.so" -o "$root/lab/virtualpanel.so"
 cd "$root"
